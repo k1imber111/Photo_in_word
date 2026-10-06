@@ -108,20 +108,20 @@ def run_with_config(config: DocumentConfig) -> int:
 
     print(f"Найдено фотографий: {len(images)}")
 
-    portrait_paths, landscape_paths = group_images_by_orientation(images)
+    portrait_photos, landscape_photos = group_images_by_orientation(images)
     photos_per_page = config.photos_per_page
     builder = PhotoDocumentBuilder(config)
 
     # По ТЗ: строгое разделение — на одной странице только одна ориентация
-    if landscape_paths:
-        print("Обработка альбомных фото...")
-        for i in range(0, len(landscape_paths), photos_per_page):
-            chunk = landscape_paths[i : i + photos_per_page]
+    if landscape_photos:
+        print(f"Обработка альбомных фото ({len(landscape_photos)})...")
+        for i in range(0, len(landscape_photos), photos_per_page):
+            chunk = landscape_photos[i : i + photos_per_page]
             builder.add_page_with_photos(chunk)
-    if portrait_paths:
-        print("Обработка книжных фото...")
-        for i in range(0, len(portrait_paths), photos_per_page):
-            chunk = portrait_paths[i : i + photos_per_page]
+    if portrait_photos:
+        print(f"Обработка книжных фото ({len(portrait_photos)})...")
+        for i in range(0, len(portrait_photos), photos_per_page):
+            chunk = portrait_photos[i : i + photos_per_page]
             builder.add_page_with_photos(chunk)
 
     output_path = config.output_file_path

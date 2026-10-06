@@ -1,75 +1,65 @@
 """Вспомогательные функции для расчёта размеров и сетки."""
 
-from pathlib import Path
+from math import ceil
 
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 
+__all__ = [
+    "choose_layout",
+    "calculate_image_size",
+    "cm_to_dxa",
+    "set_cell_margins",
+    "set_table_borders_none",
+    "set_table_column_widths",
+    "add_page_number_field",
+]
 
-def _is_portrait_dominant(photo_paths: list[Path]) -> bool:
+
+def choose_layout(
+    ratios: list[float],
+    pages: list[tuple[float, float]],
+    gap_cm: float,
+) -> tuple[int, int, int]:
     """
-    Возвращает True, если большинство фото вертикальные (portrait).
-    По ТЗ: portrait — высота ≥ ширины.
+    Подбирает лист и сетку, при которых фото получаются крупнее всего.
+
+    Перебирает все листы из pages и все сетки, куда помещаются фото, и считает
+    суммарную площадь фото, вписанных в ячейки. При равенстве побеждает первый вариант.
+
+    Args:
+        ratios: соотношения сторон фото (ширина / высота)
+        pages: размеры области контента листов-кандидатов (width_cm, height_cm)
+        gap_cm: отступ между фото в см
+
+    Returns:
+        (индекс листа в pages, rows, cols)
     """
-    from .image_loader import get_image_dimensions
-
-    if not photo_paths:
-        return False
-    portrait_count = 0
-    for path in photo_paths:
-        dims = get_image_dimensions(path)
-        if dims:
-            w, h = dims
-            if h >= w:
-                portrait_count += 1
-    return portrait_count > len(photo_paths) / 2
-
-
-def get_grid_dimensions(
-    photos_per_page: int,
-    photo_paths: list[Path] | None = None,
-) -> tuple[int, int]:
-    """
-    Возвращает (rows, cols) для сетки фотографий на альбомной странице.
-    Алгоритм: по количеству фото на странице и преобладающей ориентации
-    выбирается оптимальная сетка (например, 4 фото → 2×2, 2 фото → 1×2 или 2×1).
-    """
-    portrait = _is_portrait_dominant(photo_paths) if photo_paths else False
-
-    if photos_per_page <= 0:
-        return 1, 1
-    if photos_per_page == 1:
-        return 1, 1
-    if photos_per_page == 2:
-        return (2, 1) if not portrait else (1, 2)
-    if photos_per_page == 3:
-        return (3, 1) if not portrait else (1, 3)
-    if photos_per_page == 4:
-        return 2, 2
-    if photos_per_page == 5:
-        return 2, 3  # одна ячейка пустая
-    if photos_per_page == 6:
-        return (3, 2) if not portrait else (2, 3)
-    if photos_per_page == 7:
-        return (2, 4) if portrait else (4, 2)
-    if photos_per_page == 8:
-        return (2, 4) if portrait else (4, 2)
-    if photos_per_page == 9:
-        return 3, 3
-    if photos_per_page == 10:
-        return (2, 5) if portrait else (5, 2)
-    if photos_per_page == 11:
-        return (2, 6) if portrait else (6, 2)
-    if photos_per_page >= 12:
-        return (3, 4) if portrait else (4, 3)
-    return 1, photos_per_page
+    count = len(ratios)
+    best = (0, 1, max(count, 1))
+    best_area = -1.0
+    for page_index, (page_width, page_height) in enumerate(pages):
+        for cols in range(1, count + 1):
+            rows = ceil(count / cols)
+            cell_width = page_width / cols - gap_cm
+            cell_height = page_height / rows - gap_cm
+            if cell_width <= 0 or cell_height <= 0:
+                continue
+            area = 0.0
+            for ratio in ratios:
+                width, height = calculate_image_size(cell_width, cell_height, ratio, 1)
+                area += width * height
+            if area > best_area:
+                best_area = area
+                best = (page_index, rows, cols)
+    return best
 
 
 def calculate_image_size(
     cell_width_cm: float,
     cell_height_cm: float,
-    img_width: int,
-    img_height: int,
+    img_width: float,
+    img_height: float,
 ) -> tuple[float, float]:
     """
     Вычисляет размер изображения в см с сохранением пропорций (fit inside).
@@ -113,12 +103,13 @@ def set_cell_margins(cell, top: float = 0, start: float = 0, bottom: float = 0, 
     tc_pr = tc.get_or_add_tcPr()
     tc_mar = OxmlElement("w:tcMar")
 
-    for margin_name, value in [("top", top), ("start", start), ("bottom", bottom), ("end", end)]:
-        if value > 0:
-            node = OxmlElement(f"w:{margin_name}")
-            node.set(qn("w:w"), str(cm_to_dxa(value)))
-            node.set(qn("w:type"), "dxa")
-            tc_mar.append(node)
+    # Теги left/right, а не start/end: их понимают и Word 2007, и LibreOffice.
+    # Нулевой отступ пишем явно, иначе Word подставит свои 0,19 см из стиля таблицы.
+    for margin_name, value in [("top", top), ("left", start), ("bottom", bottom), ("right", end)]:
+        node = OxmlElement(f"w:{margin_name}")
+        node.set(qn("w:w"), str(cm_to_dxa(value)))
+        node.set(qn("w:type"), "dxa")
+        tc_mar.append(node)
 
     tc_pr.append(tc_mar)
 
@@ -138,6 +129,38 @@ def set_table_borders_none(table) -> None:
                 node.set(qn("w:val"), "nil")
                 tc_borders.append(node)
             tc_pr.append(tc_borders)
+
+
+def set_table_column_widths(table, total_width_cm: float, col_widths: list[float]) -> None:
+    """
+    Устанавливает общую ширину таблицы и ширины колонок через OOXML.
+
+    Args:
+        table: объект таблицы python-docx
+        total_width_cm: общая ширина таблицы в см
+        col_widths: список ширин колонок в см
+    """
+    from docx.shared import Cm
+
+    tbl = table._tbl
+    tbl_pr_elements = tbl.findall(qn("w:tblPr"))
+    if tbl_pr_elements:
+        tbl_pr = tbl_pr_elements[0]
+    else:
+        tbl_pr = OxmlElement("w:tblPr")
+        tbl.insert(0, tbl_pr)
+
+    for el in tbl_pr.findall(qn("w:tblW")):
+        tbl_pr.remove(el)
+
+    tbl_w = OxmlElement("w:tblW")
+    tbl_w.set(qn("w:w"), str(cm_to_dxa(total_width_cm)))
+    tbl_w.set(qn("w:type"), "dxa")
+    tbl_pr.append(tbl_w)
+
+    for i, width_cm in enumerate(col_widths):
+        if i < len(table.columns):
+            table.columns[i].width = Cm(width_cm)
 
 
 def add_page_number_field(run, field_code: str = "PAGE"):

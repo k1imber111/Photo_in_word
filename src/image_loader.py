@@ -1,9 +1,20 @@
-"""Загрузка и валидация изображений из папки."""
+"""Загрузка и подготовка изображений из папки."""
 
 import logging
+import re
+from dataclasses import dataclass
+from io import BytesIO
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageOps
+
+__all__ = [
+    "SUPPORTED_EXTENSIONS",
+    "Photo",
+    "load_photo",
+    "load_images_from_folder",
+    "group_images_by_orientation",
+]
 
 SUPPORTED_EXTENSIONS = (
     ".jpg",
@@ -18,6 +29,10 @@ SUPPORTED_EXTENSIONS = (
     ".heif",
 )
 
+# Длинная сторона фото в документе: 2000 px на листе A4 — около 180 dpi
+MAX_SIDE_PX = 2000
+JPEG_QUALITY = 88
+
 # Регистрация pillow-heif для поддержки HEIC (iPhone)
 try:
     import pillow_heif
@@ -30,93 +45,90 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 
+@dataclass
+class Photo:
+    """Фото, готовое к вставке: JPEG в памяти и размеры с учётом EXIF-поворота."""
+
+    name: str
+    data: bytes
+    width: int
+    height: int
+
+
 def _natural_sort_key(path: Path) -> tuple:
     """Ключ для естественной сортировки (IMG_1, IMG_2, IMG_10)."""
-    import re
-
     parts = re.split(r"(\d+)", path.name.lower())
     return tuple(int(p) if p.isdigit() else p for p in parts)
 
 
-def load_images_from_folder(folder_path: str | Path) -> list[Path]:
+def load_photo(path: Path) -> Photo | None:
     """
-    Загружает список путей к изображениям из папки.
+    Читает изображение и готовит его к вставке в Word.
+
+    Применяет EXIF-поворот, уменьшает до MAX_SIDE_PX по длинной стороне и
+    перекодирует в JPEG (python-docx не умеет вставлять WebP и HEIC).
 
     Returns:
-        Отсортированный список путей к поддерживаемым изображениям.
+        Photo или None, если файл повреждён.
+    """
+    try:
+        with Image.open(path) as source:
+            img = ImageOps.exif_transpose(source)
+            img.thumbnail((MAX_SIDE_PX, MAX_SIDE_PX))
+            if img.mode != "RGB":
+                # Прозрачность кладём на белый фон: JPEG её не хранит
+                rgba = img.convert("RGBA")
+                img = Image.new("RGB", rgba.size, "white")
+                img.paste(rgba, mask=rgba.getchannel("A"))
+            buffer = BytesIO()
+            img.save(buffer, "JPEG", quality=JPEG_QUALITY)
+            return Photo(path.name, buffer.getvalue(), img.width, img.height)
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as e:
+        logger.debug("Ошибка при чтении %s: %s", path.name, e)
+        return None
+
+
+def load_images_from_folder(folder_path: str | Path) -> list[Photo]:
+    """
+    Загружает изображения из папки в порядке естественной сортировки имён.
+
+    Returns:
+        Список подготовленных фото; повреждённые файлы пропускаются.
     """
     folder = Path(folder_path).resolve()
     if not folder.is_dir():
         return []
 
-    result: list[Path] = []
-    for file_path in folder.iterdir():
-        if not file_path.is_file():
+    paths = sorted(
+        (p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in SUPPORTED_EXTENSIONS),
+        key=_natural_sort_key,
+    )
+
+    # ponytail: все JPEG держатся в памяти (~0,3 МБ на фото), python-docx всё равно
+    # хранит их до save(). При десятках тысяч фото — писать документ частями.
+    result: list[Photo] = []
+    for path in paths:
+        if path.suffix.lower() in (".heic", ".heif") and not HEIC_SUPPORTED:
+            logger.warning("Пропуск %s: для HEIC установите pillow-heif", path.name)
             continue
 
-        ext = file_path.suffix.lower()
-        if ext not in SUPPORTED_EXTENSIONS:
-            continue
-
-        if ext in (".heic", ".heif") and not HEIC_SUPPORTED:
-            logger.warning("Пропуск %s: для HEIC установите pillow-heif", file_path.name)
-            continue
-
-        if _is_valid_image(file_path):
-            result.append(file_path)
+        photo = load_photo(path)
+        if photo is not None:
+            result.append(photo)
         else:
-            logger.warning("Пропуск повреждённого файла: %s", file_path.name)
+            logger.warning("Пропуск повреждённого файла: %s", path.name)
 
-    result.sort(key=_natural_sort_key)
     return result
 
 
-def _is_valid_image(path: Path) -> bool:
-    """Проверяет, можно ли открыть изображение."""
-    try:
-        with Image.open(path) as img:
-            _ = img.size  # Загрузка для проверки
-        return True
-    except Exception as e:
-        logger.debug("Ошибка при проверке %s: %s", path.name, e)
-        return False
-
-
-def group_images_by_orientation(paths: list[Path]) -> tuple[list[Path], list[Path]]:
+def group_images_by_orientation(photos: list[Photo]) -> tuple[list[Photo], list[Photo]]:
     """
     Группирует фото по ориентации (ТЗ): книжная (portrait) — высота ≥ ширины;
     альбомная (landscape) — ширина > высоты. Квадрат считается portrait.
 
     Returns:
-        (portrait_paths, landscape_paths)
+        (portrait, landscape)
     """
-    portrait: list[Path] = []
-    landscape: list[Path] = []
-
-    for path in paths:
-        dims = get_image_dimensions(path)
-        if dims:
-            w, h = dims
-            if h >= w:
-                portrait.append(path)
-            else:
-                landscape.append(path)
-        else:
-            landscape.append(path)  # при ошибке — в landscape
-
-    return (portrait, landscape)
-
-
-def get_image_dimensions(path: Path) -> tuple[int, int] | None:
-    """
-    Возвращает размеры изображения (width, height).
-
-    Returns:
-        (width, height) или None при ошибке.
-    """
-    try:
-        with Image.open(path) as img:
-            return img.size
-    except Exception as e:
-        logger.warning("Не удалось получить размеры %s: %s", path.name, e)
-        return None
+    portrait = [p for p in photos if p.height >= p.width]
+    landscape = [p for p in photos if p.width > p.height]
+    return portrait, landscape
