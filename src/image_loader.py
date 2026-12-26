@@ -11,9 +11,11 @@ from PIL import Image, ImageOps
 __all__ = [
     "SUPPORTED_EXTENSIONS",
     "Photo",
-    "load_photo",
-    "load_images_from_folder",
     "group_images_by_orientation",
+    "list_image_paths",
+    "load_images",
+    "load_images_from_folder",
+    "load_photo",
 ]
 
 SUPPORTED_EXTENSIONS = (
@@ -88,22 +90,25 @@ def load_photo(path: Path) -> Photo | None:
         return None
 
 
-def load_images_from_folder(folder_path: str | Path) -> list[Photo]:
-    """
-    Загружает изображения из папки в порядке естественной сортировки имён.
-
-    Returns:
-        Список подготовленных фото; повреждённые файлы пропускаются.
-    """
+def list_image_paths(folder_path: str | Path) -> list[Path]:
+    """Возвращает поддерживаемые файлы в естественном порядке имён."""
     folder = Path(folder_path).resolve()
     if not folder.is_dir():
         return []
 
-    paths = sorted(
+    return sorted(
         (p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in SUPPORTED_EXTENSIONS),
-        key=_natural_sort_key,
+        key=lambda path: (_natural_sort_key(path), path.name),
     )
 
+
+def load_images_from_folder(folder_path: str | Path) -> list[Photo]:
+    """Загружает все пригодные фотографии из папки."""
+    return load_images(list_image_paths(folder_path))
+
+
+def load_images(paths: list[Path]) -> list[Photo]:
+    """Загружает выбранные файлы в заданном порядке с пропуском повреждённых."""
     # ponytail: все JPEG держатся в памяти (~0,3 МБ на фото), python-docx всё равно
     # хранит их до save(). При десятках тысяч фото — писать документ частями.
     result: list[Photo] = []

@@ -4,8 +4,11 @@ import tempfile
 from math import ceil
 from pathlib import Path
 
+from docx import Document
 from PIL import Image
 
+from main import ReportSection, build_report
+from src.config import create_config, parse_photo_selection
 from src.image_loader import load_photo
 from src.utils import calculate_image_size, choose_layout
 
@@ -40,6 +43,33 @@ def test_choose_layout() -> None:
             assert abs(width / height - ratio) < 1e-9
 
 
+def test_photo_selection() -> None:
+    assert parse_photo_selection("7, 1–3, 3", 7) == [1, 2, 3, 7]
+    assert parse_photo_selection("2-4", 7) == [2, 3, 4]
+    assert parse_photo_selection(" 1 , 7 ", 7) == [1, 7]
+    assert parse_photo_selection("1", 1) == [1]
+
+    invalid = [
+        "",              # пустая строка
+        "   ",            # только пробелы
+        "abc",            # не число
+        "4-2",            # обратный диапазон
+        "1, 8",            # номер вне границ
+        "0",              # нулевой номер
+        "-3",              # отрицательный номер
+        "3,,7",            # пустой элемент
+        "1-7-3",            # лишний разделитель
+        "3.5",              # дробный номер
+        "1,7,",            # висящая запятая
+    ]
+    for value in invalid:
+        try:
+            result = parse_photo_selection(value, 7)
+        except ValueError:
+            continue
+        raise AssertionError((value, result))
+
+
 def test_load_photo() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
@@ -69,7 +99,43 @@ def test_load_photo() -> None:
         assert load_photo(broken) is None
 
 
+def test_report_sections() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        paths = [folder / "landscape.jpg", folder / "portrait.jpg"]
+        Image.new("RGB", (300, 200), "blue").save(paths[0])
+        Image.new("RGB", (200, 300), "red").save(paths[1])
+        landscape, portrait = map(load_photo, paths)
+        assert landscape is not None and portrait is not None
+        sections = [
+            ReportSection("Поле", folder, [landscape, portrait, landscape, portrait, landscape], 0),
+            ReportSection("Ангар", folder, [portrait, landscape] * 5, 0),
+        ]
+        target = folder / "report.docx"
+        config = create_config(folder, 4, group_by_orientation=False, show_captions=True)
+        builder = build_report(config, sections, "Фотоотчёт")
+        builder.save(target, overwrite=False)
+        doc = Document(target)
+        assert len(doc.sections) == 5
+        assert [p.text for p in doc.paragraphs if p.text] == ["Фотоотчёт", "Поле", "Ангар"]
+        assert [len(table._tbl.xpath(".//w:drawing")) for table in doc.tables] == [4, 1, 4, 4, 2]
+        assert [shape.width > shape.height for shape in list(doc.inline_shapes)[:5]] == [
+            True, False, True, False, True,
+        ]
+        indent = doc.styles["Название раздела"].paragraph_format.first_line_indent
+        assert abs(indent.cm - 1.12) < 0.001
+        assert doc.tables[-1].cell(0, 0).paragraphs[0].text == "Фото 14"
+        try:
+            builder.save(target, overwrite=False)
+        except FileExistsError:
+            pass
+        else:
+            raise AssertionError("Сохранение заменило существующий файл")
+
+
 if __name__ == "__main__":
     test_choose_layout()
+    test_photo_selection()
     test_load_photo()
+    test_report_sections()
     print("OK")

@@ -6,13 +6,13 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 
 __all__ = [
-    "choose_layout",
+    "add_page_number_field",
     "calculate_image_size",
+    "choose_layout",
     "cm_to_dxa",
     "set_cell_margins",
     "set_table_borders_none",
     "set_table_column_widths",
-    "add_page_number_field",
 ]
 
 
@@ -20,6 +20,7 @@ def choose_layout(
     ratios: list[float],
     pages: list[tuple[float, float]],
     gap_cm: float,
+    caption_height_cm: float = 0,
 ) -> tuple[int, int, int]:
     """
     Подбирает лист и сетку, при которых фото получаются крупнее всего.
@@ -31,6 +32,7 @@ def choose_layout(
         ratios: соотношения сторон фото (ширина / высота)
         pages: размеры области контента листов-кандидатов (width_cm, height_cm)
         gap_cm: отступ между фото в см
+        caption_height_cm: запас высоты под подпись в каждом ряду
 
     Returns:
         (индекс листа в pages, rows, cols)
@@ -42,7 +44,7 @@ def choose_layout(
         for cols in range(1, count + 1):
             rows = ceil(count / cols)
             cell_width = page_width / cols - gap_cm
-            cell_height = page_height / rows - gap_cm
+            cell_height = page_height / rows - gap_cm - caption_height_cm
             if cell_width <= 0 or cell_height <= 0:
                 continue
             area = 0.0

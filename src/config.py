@@ -1,8 +1,9 @@
 """Конфигурация и валидация ввода для PhotoReportGenerator."""
 
+import re
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from dataclasses import dataclass
 
 OUTPUT_FILENAME_TEMPLATE = "PhotoReport_YYYY-MM-DD_HH-MM.docx"
 DEFAULT_MARGIN_CM = 0.5
@@ -10,6 +11,8 @@ MARGIN_MIN_CM = 0.1
 MARGIN_MAX_CM = 5.0
 PHOTOS_PER_PAGE_MIN = 1
 PHOTOS_PER_PAGE_MAX = 12
+
+_SELECTION_TOKEN_RE = re.compile(r"(\d+)(?:\s*[-–—]\s*(\d+))?")
 
 
 def generate_output_filename() -> str:
@@ -26,12 +29,13 @@ class DocumentConfig:
     margin_cm: float
     output_path: Path  # каталог для сохранения или полный путь к файлу
     group_by_orientation: bool = True  # по ТЗ: строгое разделение по ориентации
+    show_captions: bool = False
 
     @property
     def output_file_path(self) -> Path:
         """Полный путь к выходному файлу. Если output_path — каталог, имя генерируется по шаблону."""
         p = Path(self.output_path)
-        if p.suffix.lower() == ".docx" and p.name:
+        if p.suffix.lower() == ".docx" and not p.is_dir():
             return p.resolve()
         base = p.resolve() if p.is_dir() else p
         return base / generate_output_filename()
@@ -49,7 +53,7 @@ def validate_folder(path: str | Path) -> tuple[bool, str]:
         if not p.exists() or not p.is_dir():
             return False, "Папка не найдена"
         return True, ""
-    except Exception:
+    except (OSError, RuntimeError, ValueError):
         return False, "Папка не найдена"
 
 
@@ -69,6 +73,21 @@ def validate_photos_per_page(value: str | int) -> tuple[bool, int | None, str]:
         return False, None, "Введите целое число"
 
 
+def parse_photo_selection(value: str, count: int) -> list[int]:
+    """Разбирает номера и диапазоны, возвращает уникальные номера по порядку."""
+    selected: set[int] = set()
+    for token in value.split(","):
+        match = _SELECTION_TOKEN_RE.fullmatch(token.strip())
+        if match is None:
+            raise ValueError("Введите номера через запятую, например 1–3, 7.")
+        start = int(match[1])
+        end = int(match[2] or match[1])
+        if not 1 <= start <= end <= count:
+            raise ValueError(f"Используйте номера от 1 до {count} и диапазоны по возрастанию.")
+        selected.update(range(start, end + 1))
+    return sorted(selected)
+
+
 def validate_margin_cm(value: str | float) -> tuple[bool, float | None, str]:
     """
     Проверяет размер отступа в см.
@@ -80,7 +99,7 @@ def validate_margin_cm(value: str | float) -> tuple[bool, float | None, str]:
         return True, DEFAULT_MARGIN_CM, ""
 
     try:
-        v = float(value.replace(",", "."))
+        v = float(value.replace(",", ".") if isinstance(value, str) else value)
         if MARGIN_MIN_CM <= v <= MARGIN_MAX_CM:
             return True, v, ""
         return False, None, f"Введите число от {MARGIN_MIN_CM} до {MARGIN_MAX_CM} см"
@@ -93,6 +112,9 @@ def create_config(
     photos_per_page: int,
     margin_cm: float = DEFAULT_MARGIN_CM,
     output_path: Path | None = None,
+    *,
+    group_by_orientation: bool = True,
+    show_captions: bool = False,
 ) -> DocumentConfig:
     """
     Создаёт конфигурацию документа.
@@ -105,5 +127,6 @@ def create_config(
         photos_per_page=photos_per_page,
         margin_cm=margin_cm,
         output_path=out,
-        group_by_orientation=True,
+        group_by_orientation=group_by_orientation,
+        show_captions=show_captions,
     )
