@@ -13,6 +13,7 @@ __all__ = [
     "Photo",
     "group_images_by_orientation",
     "list_image_paths",
+    "list_photo_folders",
     "load_images",
     "load_images_from_folder",
     "load_photo",
@@ -57,10 +58,10 @@ class Photo:
     height: int
 
 
-def _natural_sort_key(path: Path) -> tuple:
+def _natural_sort_key(path: Path) -> tuple[tuple[str | int, ...], str]:
     """Ключ для естественной сортировки (IMG_1, IMG_2, IMG_10)."""
     parts = re.split(r"(\d+)", path.name.lower())
-    return tuple(int(p) if p.isdigit() else p for p in parts)
+    return tuple(int(part) if part.isdecimal() else part for part in parts), path.name
 
 
 def load_photo(path: Path) -> Photo | None:
@@ -90,6 +91,14 @@ def load_photo(path: Path) -> Photo | None:
         return None
 
 
+def list_photo_folders(root: Path) -> list[Path]:
+    """Возвращает непосредственные подпапки в естественном порядке имён."""
+    return sorted(
+        (path for path in root.iterdir() if path.is_dir()),
+        key=_natural_sort_key,
+    )
+
+
 def list_image_paths(folder_path: str | Path) -> list[Path]:
     """Возвращает поддерживаемые файлы в естественном порядке имён."""
     folder = Path(folder_path).resolve()
@@ -98,7 +107,7 @@ def list_image_paths(folder_path: str | Path) -> list[Path]:
 
     return sorted(
         (p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in SUPPORTED_EXTENSIONS),
-        key=lambda path: (_natural_sort_key(path), path.name),
+        key=_natural_sort_key,
     )
 
 

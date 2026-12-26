@@ -7,9 +7,9 @@ from pathlib import Path
 from docx import Document
 from PIL import Image
 
-from main import ReportSection, build_report
+from main import ReportSection, build_report, photo_folder, sections_from_folders
 from src.config import create_config, parse_photo_selection
-from src.image_loader import load_photo
+from src.image_loader import list_photo_folders, load_photo
 from src.utils import calculate_image_size, choose_layout
 
 PORTRAIT_PAGE = (19.0, 27.4)
@@ -68,6 +68,24 @@ def test_photo_selection() -> None:
         except ValueError:
             continue
         raise AssertionError((value, result))
+
+
+def test_folder_sections() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "Отчёт участка"
+        (root / "Дата 10").mkdir(parents=True)
+        (root / "Дата 2" / "Вложенная папка").mkdir(parents=True)
+        (root / "Дата 1.jpg").touch()
+        assert [folder.name for folder in list_photo_folders(root)] == ["Дата 2", "Дата 10"]
+        assert photo_folder(root.as_uri()) == root.resolve()
+
+        image = Image.new("RGB", (300, 200), "blue")
+        image.save(root / "Дата 10" / "снимок.jpg")
+        image.save(root / "Дата 2" / "Вложенная папка" / "снимок.jpg")
+        (root / "Дата 2" / "битый.jpg").write_bytes(b"broken")
+        sections, skipped = sections_from_folders(root)
+        assert [(part.title, len(part.photos)) for part in sections] == [("Дата 10", 1)]
+        assert skipped == 1
 
 
 def test_load_photo() -> None:
@@ -136,6 +154,7 @@ def test_report_sections() -> None:
 if __name__ == "__main__":
     test_choose_layout()
     test_photo_selection()
+    test_folder_sections()
     test_load_photo()
     test_report_sections()
     print("OK")
