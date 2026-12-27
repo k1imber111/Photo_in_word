@@ -2,6 +2,7 @@
 
 import os
 from io import BytesIO
+from math import ceil
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -29,7 +30,9 @@ __all__ = ["LayoutError", "PhotoDocumentBuilder"]
 
 A4_WIDTH_MM = 210
 A4_HEIGHT_MM = 297
-PAGE_MARGIN_MM = 10  # поля страницы (1 cm с каждой стороны)
+LEFT_MARGIN_MM = 20
+RIGHT_MARGIN_MM = 10
+VERTICAL_MARGIN_MM = 20
 TABLE_HEIGHT_BUFFER_CM = 0.3  # запас под служебные абзацы после таблицы
 IMAGE_SLACK_CM = 0.05  # запас на округление, чтобы фото не упиралось в край ячейки
 FONT_NAME = "Trebuchet MS"
@@ -81,6 +84,7 @@ class PhotoDocumentBuilder:
             spacing.keep_with_next = True
             spacing.keep_together = True
         self._title.font.bold = True
+        self._section_title.font.bold = True
         self._title.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.CENTER
         self._section_title.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.LEFT
         self._section_title.paragraph_format.first_line_indent = Cm(SECTION_INDENT_CM)
@@ -104,23 +108,21 @@ class PhotoDocumentBuilder:
             section.page_height = Mm(A4_HEIGHT_MM)   # 297 mm
             section.orientation = WD_ORIENT.PORTRAIT
 
-        margin = Mm(PAGE_MARGIN_MM)
-        section.left_margin = margin
-        section.right_margin = margin
-        section.top_margin = margin
-        section.bottom_margin = margin
-        # Footer must stay within the bottom margin, otherwise it eats into content area
-        section.footer_distance = Mm(PAGE_MARGIN_MM // 2)
-        section.header_distance = Mm(PAGE_MARGIN_MM // 2)
+        section.left_margin = Mm(LEFT_MARGIN_MM)
+        section.right_margin = Mm(RIGHT_MARGIN_MM)
+        section.top_margin = section.bottom_margin = Mm(VERTICAL_MARGIN_MM)
+        section.header_distance = Mm(10)
+        section.different_first_page_header_footer = self._page_count == 0
 
-    def _add_page_number_footer(self, section) -> None:
-        """Добавляет нумерацию страниц в футер (по центру)."""
-        footer = section.footer
-        footer.is_linked_to_previous = False
-        paragraph = footer.paragraphs[0]
+    def _add_page_number_header(self, section) -> None:
+        """Добавляет сквозное поле номера, оставляя первый колонтитул пустым."""
+        paragraph = section.header.paragraphs[0]
         paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        # Центр физического листа при разных полях слева и справа.
+        paragraph.paragraph_format.right_indent = Mm(LEFT_MARGIN_MM - RIGHT_MARGIN_MM)
         run = paragraph.add_run()
-        run.font.size = Pt(10 if self.config.group_by_orientation else TEXT_FONT_PT)
+        run.font.name = FONT_NAME
+        run.font.size = Pt(10)
         add_page_number_field(run, "PAGE")
 
     def add_page_with_photos(
@@ -136,36 +138,24 @@ class PhotoDocumentBuilder:
             return
 
         gap_cm = self.config.margin_cm
-        short_cm = (A4_WIDTH_MM - 2 * PAGE_MARGIN_MM) / 10
-        long_cm = (A4_HEIGHT_MM - 2 * PAGE_MARGIN_MM) / 10
         headings = [(label, style) for label, style in (
             (title, self._title), (section_title, self._section_title)
         ) if label]
-        # ponytail: запас на две строки каждого заголовка и короткое пояснение.
-        # Для более длинного текста Word переносит ряды, а не обрезает их.
-        text_height_cm = Pt(
-            len(headings) * (2 * HEADING_LINE_PT + HEADING_AFTER_PT)
-            + (2 * HEADING_LINE_PT if headings else 0)
-        ).cm
         caption_height_cm = CAPTION_RESERVE_CM if self.config.show_captions else 0
-        buffer_cm = TABLE_HEIGHT_BUFFER_CM + text_height_cm
-        pages = [
-            (short_cm, long_cm - buffer_cm),
-            (long_cm, short_cm - buffer_cm),
-        ]
+        pages = []
+        for width_mm, height_mm in ((A4_WIDTH_MM, A4_HEIGHT_MM), (A4_HEIGHT_MM, A4_WIDTH_MM)):
+            width_cm = (width_mm - LEFT_MARGIN_MM - RIGHT_MARGIN_MM) / 10
+            height_cm = (height_mm - 2 * VERTICAL_MARGIN_MM) / 10
+            # ponytail: оцениваем перенос строк с запасом на широкие символы.
+            # Для произвольных многоабзацных пояснений нужен движок вёрстки Word.
+            chars_per_line = max(1, int(Cm(width_cm - SECTION_INDENT_CM).pt / 14))
+            heading_lines = sum(2 * ceil(len(label) / chars_per_line) for label, _ in headings)
+            text_height = Pt(heading_lines * HEADING_LINE_PT + len(headings) * HEADING_AFTER_PT)
+            pages.append((width_cm, height_cm - text_height.cm - TABLE_HEIGHT_BUFFER_CM))
         page_index, rows, cols = choose_layout(
-            [photo.width / photo.height for photo in photos], pages, gap_cm, caption_height_cm
+            [photo.width / photo.height for photo in photos], pages, gap_cm + IMAGE_SLACK_CM, caption_height_cm
         )
         content_width_cm, content_height_cm = pages[page_index]
-
-        if self._page_count == 0:
-            section = self.document.sections[0]
-            # Футер задаём один раз: следующие секции наследуют его от первой
-            self._add_page_number_footer(section)
-        else:
-            section = self.document.add_section(WD_SECTION.NEW_PAGE)
-            self.document.paragraphs[-1].style = self._compact
-        self._setup_section(section, is_landscape=page_index == 1)
 
         cell_width_cm = content_width_cm / cols
         cell_height_cm = content_height_cm / rows
@@ -175,6 +165,14 @@ class PhotoDocumentBuilder:
             raise LayoutError(
                 f"Отступ {gap_cm} см слишком велик: {len(photos)} фото не помещаются на лист"
             )
+
+        if self._page_count == 0:
+            section = self.document.sections[0]
+            self._add_page_number_header(section)
+        else:
+            section = self.document.add_section(WD_SECTION.NEW_PAGE)
+            self.document.paragraphs[-1].style = self._compact
+        self._setup_section(section, is_landscape=page_index == 1)
 
         for label, style in headings:
             self.document.add_paragraph(label, style=style)
@@ -188,11 +186,8 @@ class PhotoDocumentBuilder:
         set_table_column_widths(table, content_width_cm, [cell_width_cm / 2] * (cols * 2))
 
         for row in table.rows:
-            if self.config.group_by_orientation:
-                row.height_rule = WD_ROW_HEIGHT_RULE.EXACTLY
-            else:
-                row.height_rule = WD_ROW_HEIGHT_RULE.AT_LEAST
-                row._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
+            row.height_rule = WD_ROW_HEIGHT_RULE.AT_LEAST
+            row._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
             row.height = Cm(cell_height_cm)
             for cell in row.cells:
                 cell.paragraphs[0].style = self._compact
@@ -229,13 +224,22 @@ class PhotoDocumentBuilder:
         if self.config.show_captions:
             paragraph.style = self._caption
             paragraph.alignment = WD_ALIGN_PARAGRAPH.LEFT
-            paragraph.paragraph_format.left_indent = Cm((cell_width_cm - width_cm) / 2)
-            paragraph.add_run(f"Фото {self._photo_count}")
+            indent_cm = (cell_width_cm - width_cm) / 2
+            paragraph.paragraph_format.left_indent = Cm(indent_cm)
+            label = f"Фото {self._photo_count}"
+            if self.config.caption_type == "name":
+                label = Path(photo.name).stem
+            elif self.config.caption_type == "date":
+                label = photo.stamp[0].strftime("%d.%m.%Y") if photo.stamp else "Дата: __________"
+            # Запас на две строки, в том числе для названий с широкими буквами.
+            limit = max(4, int(Cm(cell_width_cm - indent_cm).pt / 13) * 2 - 2)
+            paragraph.add_run(label if len(label) <= limit else label[: limit - 1] + "…")
             paragraph = cell.add_paragraph(style=self._compact)
         paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        paragraph.add_run().add_picture(
+        picture = paragraph.add_run().add_picture(
             BytesIO(photo.data), width=Cm(width_cm), height=Cm(height_cm)
         )
+        picture._inline.docPr.set("descr", photo.name)
 
     def save(self, path: Path | str, *, overwrite: bool = True) -> None:
         """Сохраняет готовый документ, не оставляя частично записанный файл."""

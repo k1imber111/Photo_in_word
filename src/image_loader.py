@@ -8,6 +8,8 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
+from .photo_dates import CaptureStamp, capture_stamp, folder_date
+
 __all__ = [
     "SUPPORTED_EXTENSIONS",
     "Photo",
@@ -56,9 +58,10 @@ class Photo:
     data: bytes
     width: int
     height: int
+    stamp: CaptureStamp | None = None
 
 
-def _natural_sort_key(path: Path) -> tuple[tuple[str | int, ...], str]:
+def natural_sort_key(path: Path) -> tuple[tuple[str | int, ...], str]:
     """Ключ для естественной сортировки (IMG_1, IMG_2, IMG_10)."""
     parts = re.split(r"(\d+)", path.name.lower())
     return tuple(int(part) if part.isdecimal() else part for part in parts), path.name
@@ -76,6 +79,7 @@ def load_photo(path: Path) -> Photo | None:
     """
     try:
         with Image.open(path) as source:
+            stamp = capture_stamp(source, path.name)
             img = ImageOps.exif_transpose(source)
             img.thumbnail((MAX_SIDE_PX, MAX_SIDE_PX))
             if img.mode != "RGB":
@@ -85,17 +89,20 @@ def load_photo(path: Path) -> Photo | None:
                 img.paste(rgba, mask=rgba.getchannel("A"))
             buffer = BytesIO()
             img.save(buffer, "JPEG", quality=JPEG_QUALITY)
-            return Photo(path.name, buffer.getvalue(), img.width, img.height)
-    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as e:
+            return Photo(path.name, buffer.getvalue(), img.width, img.height, stamp)
+    except (OSError, ValueError, SyntaxError, OverflowError, TypeError, Image.DecompressionBombError) as e:
         logger.debug("Ошибка при чтении %s: %s", path.name, e)
         return None
 
 
 def list_photo_folders(root: Path) -> list[Path]:
-    """Возвращает непосредственные подпапки в естественном порядке имён."""
+    """Возвращает подпапки, начиная с папок дат в хронологическом порядке."""
     return sorted(
-        (path for path in root.iterdir() if path.is_dir()),
-        key=_natural_sort_key,
+        (
+            path for path in root.iterdir()
+            if path.is_dir() and not path.is_symlink() and not path.is_junction()
+        ),
+        key=lambda path: (folder_date(path.name) is None, folder_date(path.name), natural_sort_key(path)),
     )
 
 
@@ -107,7 +114,7 @@ def list_image_paths(folder_path: str | Path) -> list[Path]:
 
     return sorted(
         (p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in SUPPORTED_EXTENSIONS),
-        key=_natural_sort_key,
+        key=natural_sort_key,
     )
 
 

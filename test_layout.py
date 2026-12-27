@@ -84,7 +84,9 @@ def test_folder_sections() -> None:
         image.save(root / "Дата 2" / "Вложенная папка" / "снимок.jpg")
         (root / "Дата 2" / "битый.jpg").write_bytes(b"broken")
         sections, skipped = sections_from_folders(root)
-        assert [(part.title, len(part.photos)) for part in sections] == [("Дата 10", 1)]
+        assert [(part.title, len(part.photos)) for part in sections] == [
+            ("Вложенная папка", 1), ("Дата 10", 1),
+        ]
         assert skipped == 1
 
 
@@ -135,6 +137,20 @@ def test_report_sections() -> None:
         builder.save(target, overwrite=False)
         doc = Document(target)
         assert len(doc.sections) == 5
+        assert [section.different_first_page_header_footer for section in doc.sections] == [
+            True, False, False, False, False,
+        ]
+        assert all(
+            abs(actual.cm - expected) < 0.002
+            for section in doc.sections
+            for actual, expected in zip(
+                (section.left_margin, section.right_margin, section.top_margin, section.bottom_margin),
+                (2, 1, 2, 2), strict=True,
+            )
+        )
+        header = doc.sections[0].header.paragraphs[0]
+        assert header.runs[0].font.name == "Trebuchet MS" and header.runs[0].font.size.pt == 10
+        assert [element.text for element in header._p.xpath(".//w:instrText")] == ["PAGE"]
         assert [p.text for p in doc.paragraphs if p.text] == ["Фотоотчёт", "Поле", "Ангар"]
         assert [len(table._tbl.xpath(".//w:drawing")) for table in doc.tables] == [4, 1, 4, 4, 2]
         assert [shape.width > shape.height for shape in list(doc.inline_shapes)[:5]] == [

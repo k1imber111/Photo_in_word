@@ -30,6 +30,8 @@ class DocumentConfig:
     output_path: Path  # каталог для сохранения или полный путь к файлу
     group_by_orientation: bool = True  # по ТЗ: строгое разделение по ориентации
     show_captions: bool = False
+    caption_type: str = "number"
+    chronological: bool = False
 
     @property
     def output_file_path(self) -> Path:
@@ -115,6 +117,8 @@ def create_config(
     *,
     group_by_orientation: bool = True,
     show_captions: bool = False,
+    caption_type: str = "number",
+    chronological: bool = False,
 ) -> DocumentConfig:
     """
     Создаёт конфигурацию документа.
@@ -129,4 +133,6 @@ def create_config(
         output_path=out,
         group_by_orientation=group_by_orientation,
         show_captions=show_captions,
+        caption_type=caption_type,
+        chronological=chronological,
     )
