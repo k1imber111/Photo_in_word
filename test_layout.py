@@ -1,14 +1,18 @@
 """Самопроверка раскладки и загрузки фото: python test_layout.py"""
 
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from math import ceil
 from pathlib import Path
+from unittest.mock import patch
 
 from docx import Document
+from docx.document import Document as WordDocument
 from PIL import Image
 
 from main import ReportSection, build_report, photo_folder, sections_from_folders
 from src.config import create_config, parse_photo_selection
+from src.document_builder import PhotoDocumentBuilder
 from src.image_loader import list_photo_folders, load_photo
 from src.utils import calculate_image_size, choose_layout
 
@@ -167,10 +171,46 @@ def test_report_sections() -> None:
             raise AssertionError("Сохранение заменило существующий файл")
 
 
+def test_report_save_failures() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        target = folder / "report.docx"
+        target.write_bytes(b"existing")
+        builders = [build_report(create_config(folder, 1), []) for _ in range(2)]
+
+        def partial_save(_document: WordDocument, path: str) -> None:
+            Path(path).write_bytes(b"partial")
+            raise OSError("Имитируем сбой записи")
+
+        try:
+            with patch.object(type(builders[0].document), "save", partial_save):
+                builders[0].save(target, overwrite=True)
+        except OSError:
+            assert target.read_bytes() == b"existing"
+            assert list(folder.iterdir()) == [target]
+        else:
+            raise AssertionError("Ожидался сбой записи")
+
+        target.unlink()
+
+        def publish(builder: PhotoDocumentBuilder) -> bool:
+            try:
+                builder.save(target, overwrite=False)
+            except FileExistsError:
+                return False
+            return True
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            assert sum(pool.map(publish, builders)) == 1
+        assert list(folder.iterdir()) == [target]
+        Document(target)
+
+
 if __name__ == "__main__":
     test_choose_layout()
     test_photo_selection()
     test_folder_sections()
     test_load_photo()
     test_report_sections()
+    test_report_save_failures()
     print("OK")

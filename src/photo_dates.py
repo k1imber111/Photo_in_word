@@ -12,7 +12,11 @@ type CaptureStamp = tuple[date, time | None]
 _YMD = r"(?P<year>[12][0-9]{3})(?P<sep>[-._:]?)(?P<month>[0-9]{2})(?P=sep)(?P<day>[0-9]{2})"
 _DMY = r"(?P<day>[0-9]{2})(?P<sep>[-._])(?P<month>[0-9]{2})(?P=sep)(?P<year>[12][0-9]{3})"
 _TIME = r"(?:[Tt _-]+(?P<hour>[0-9]{2})(?P<tsep>[:._-]?)(?P<minute>[0-9]{2})(?P=tsep)(?P<second>[0-9]{2}))?"
-_PATTERNS = tuple(re.compile(rf"(?<![0-9]){pattern}{_TIME}(?![0-9])") for pattern in (_YMD, _DMY))
+_COMPACT = r"(?P<year>[12][0-9]{3})(?P<month>[0-9]{2})(?P<day>[0-9]{2})(?P<hour>[0-9]{2})(?P<minute>[0-9]{2})(?P<second>[0-9]{2})"
+_PATTERNS = tuple(
+    re.compile(rf"(?<![0-9]){pattern}(?![0-9])")
+    for pattern in (_COMPACT, _YMD + _TIME, _DMY + _TIME)
+)
 _FOLDER = re.compile(r"[0-9]{2}\.[0-9]{2}\.[0-9]{4}")
 
 
@@ -32,7 +36,8 @@ def _read_stamp(value: object, *, exact: bool = False) -> CaptureStamp | None:
     if not isinstance(value, str):
         return None
     value = value.strip(" \x00")
-    stamps = set()
+    days: set[date] = set()
+    times: set[time] = set()
     for pattern in _PATTERNS:
         for match in pattern.finditer(value):
             if exact and match.span() != (0, len(value)):
@@ -41,14 +46,15 @@ def _read_stamp(value: object, *, exact: bool = False) -> CaptureStamp | None:
                 day = date(int(match["year"]), int(match["month"]), int(match["day"]))
             except ValueError:
                 continue
-            hour = None
+            days.add(day)
             if match["hour"]:
                 try:
-                    hour = time(int(match["hour"]), int(match["minute"]), int(match["second"]))
+                    times.add(time(int(match["hour"]), int(match["minute"]), int(match["second"])))
                 except ValueError:
                     pass
-            stamps.add((day, hour))
-    return next(iter(stamps)) if len(stamps) == 1 else None
+    if len(days) != 1:
+        return None
+    return days.pop(), times.pop() if len(times) == 1 else None
 
 
 def capture_stamp(source: Image.Image, filename: str) -> CaptureStamp | None:

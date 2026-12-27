@@ -15,7 +15,7 @@ from docx.oxml import OxmlElement
 from docx.shared import Cm, Mm, Pt
 from docx.table import _Cell
 
-from .config import DocumentConfig
+from .config import DocumentConfig, windows_path
 from .image_loader import Photo
 from .utils import (
     add_page_number_field,
@@ -243,9 +243,9 @@ class PhotoDocumentBuilder:
 
     def save(self, path: Path | str, *, overwrite: bool = True) -> None:
         """Сохраняет готовый документ, не оставляя частично записанный файл."""
-        target = Path(path)
+        target = windows_path(Path(path))
         with TemporaryDirectory(dir=target.parent, prefix=".photo-report-") as directory:
-            draft = Path(directory) / "report.docx"
+            draft = windows_path(Path(directory) / "report.docx")
             self.document.save(str(draft))
             if overwrite:
                 draft.replace(target)

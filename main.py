@@ -20,6 +20,7 @@ from src.config import (
     validate_folder,
     validate_margin_cm,
     validate_photos_per_page,
+    windows_path,
 )
 from src.document_builder import LayoutError, PhotoDocumentBuilder
 from src.image_loader import (
@@ -97,7 +98,7 @@ def photo_folder(value: str) -> Path:
     valid, message = validate_folder(value)
     if not valid:
         raise ValueError(message)
-    return Path(value).resolve()
+    return windows_path(Path(value)).resolve()
 
 
 def ask_folder(prompt: str, default: Path | None = None) -> Path | None:
@@ -315,7 +316,7 @@ def ask_output(config: DocumentConfig) -> tuple[Path, bool] | None:
         if value == "0":
             return None
         try:
-            config.output_path = Path(value).resolve() if value else default
+            config.output_path = windows_path(Path(value)).resolve() if value else default
             path = config.output_file_path
             if not path.parent.is_dir():
                 print(f"Папка для сохранения не найдена: {path.parent}")
@@ -327,7 +328,7 @@ def ask_output(config: DocumentConfig) -> tuple[Path, bool] | None:
             if overwrite:
                 if path != config.output_path:
                     for index in range(2, 10001):
-                        numbered = path.with_stem(f"{path.stem}_{index}")
+                        numbered = windows_path(path.with_stem(f"{path.stem}_{index}"))
                         if not numbered.exists():
                             return numbered, False
                     print("Выберите другое имя файла.")

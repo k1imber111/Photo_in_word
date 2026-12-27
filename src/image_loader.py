@@ -8,6 +8,7 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
+from .config import windows_path
 from .photo_dates import CaptureStamp, capture_stamp, folder_date
 
 __all__ = [
@@ -78,7 +79,7 @@ def load_photo(path: Path) -> Photo | None:
         Photo или None, если файл повреждён.
     """
     try:
-        with Image.open(path) as source:
+        with Image.open(windows_path(path)) as source:
             stamp = capture_stamp(source, path.name)
             img = ImageOps.exif_transpose(source)
             img.thumbnail((MAX_SIDE_PX, MAX_SIDE_PX))
@@ -99,7 +100,7 @@ def list_photo_folders(root: Path) -> list[Path]:
     """Возвращает подпапки, начиная с папок дат в хронологическом порядке."""
     return sorted(
         (
-            path for path in root.iterdir()
+            path for path in map(windows_path, windows_path(root).iterdir())
             if path.is_dir() and not path.is_symlink() and not path.is_junction()
         ),
         key=lambda path: (folder_date(path.name) is None, folder_date(path.name), natural_sort_key(path)),
@@ -108,12 +109,12 @@ def list_photo_folders(root: Path) -> list[Path]:
 
 def list_image_paths(folder_path: str | Path) -> list[Path]:
     """Возвращает поддерживаемые файлы в естественном порядке имён."""
-    folder = Path(folder_path).resolve()
+    folder = windows_path(Path(folder_path)).resolve()
     if not folder.is_dir():
         return []
 
     return sorted(
-        (p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in SUPPORTED_EXTENSIONS),
+        (p for p in map(windows_path, folder.iterdir()) if p.is_file() and p.suffix.lower() in SUPPORTED_EXTENSIONS),
         key=natural_sort_key,
     )
 

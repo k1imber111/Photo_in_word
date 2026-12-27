@@ -1,5 +1,6 @@
 """Конфигурация и валидация ввода для PhotoReportGenerator."""
 
+import os
 import re
 from dataclasses import dataclass
 from datetime import datetime
@@ -13,6 +14,19 @@ PHOTOS_PER_PAGE_MIN = 1
 PHOTOS_PER_PAGE_MAX = 12
 
 _SELECTION_TOKEN_RE = re.compile(r"(\d+)(?:\s*[-–—]\s*(\d+))?")
+
+
+def windows_path(path: Path) -> Path:
+    """Включает длинный путь для Win32 без изменения системных настроек."""
+    if os.name != "nt":
+        return path
+    absolute = os.path.abspath(path)
+    # Оставляем запас под временную папку при сохранении DOCX.
+    if absolute.startswith(("\\\\?\\", "\\\\.\\")) or len(absolute.encode("utf-16-le", "surrogatepass")) < 440:
+        return path
+    if absolute.startswith("\\\\"):
+        return Path("\\\\?\\UNC\\" + absolute[2:])
+    return Path("\\\\?\\" + absolute)
 
 
 def generate_output_filename() -> str:
@@ -36,11 +50,11 @@ class DocumentConfig:
     @property
     def output_file_path(self) -> Path:
         """Полный путь к выходному файлу. Если output_path — каталог, имя генерируется по шаблону."""
-        p = Path(self.output_path)
+        p = windows_path(Path(self.output_path))
         if p.suffix.lower() == ".docx" and not p.is_dir():
             return p.resolve()
         base = p.resolve() if p.is_dir() else p
-        return base / generate_output_filename()
+        return windows_path(base / generate_output_filename())
 
 
 def validate_folder(path: str | Path) -> tuple[bool, str]:
@@ -51,7 +65,7 @@ def validate_folder(path: str | Path) -> tuple[bool, str]:
         (is_valid, error_message). При ошибке — «Папка не найдена» (критерий приёмки ТЗ).
     """
     try:
-        p = Path(path).resolve()
+        p = windows_path(Path(path)).resolve()
         if not p.exists() or not p.is_dir():
             return False, "Папка не найдена"
         return True, ""
@@ -124,8 +138,8 @@ def create_config(
     Создаёт конфигурацию документа.
     output_path: каталог для сохранения или полный путь к .docx; если None — сохраняем в папке с фото.
     """
-    folder_path = Path(folder_path).resolve()
-    out = Path(output_path).resolve() if output_path is not None else folder_path
+    folder_path = windows_path(folder_path).resolve()
+    out = windows_path(output_path).resolve() if output_path is not None else folder_path
     return DocumentConfig(
         folder_path=folder_path,
         photos_per_page=photos_per_page,
