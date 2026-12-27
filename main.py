@@ -381,7 +381,7 @@ def organize_photos(paths: list[Path]) -> None:
         print("Перемещать нечего.")
         return
     counts = Counter(day for day, _ in plan.values())
-    print(f"\nК перемещению — {len(plan)} фото в {len(counts)} папок.")
+    print(f"\nК перемещению — {len(plan)} фото. Папок по датам — {len(counts)}.")
     for day, size in sorted(counts.items()):
         print(f"  {day:%d.%m.%Y}   {size} фото")
     if ask_choice("Переместить файлы? 1 — да, 0 — оставить на месте [0]: ", "10", "0") == "0":
