@@ -30,6 +30,28 @@ def test_capture_stamp_reads_date_time_original() -> None:
                 assert capture_stamp(image, "IMG_20260101.jpg") == expected
 
 
+def test_filename_date_formats() -> None:
+    march = date(2026, 3, 17)
+    with Image.new("RGB", (8, 8)) as image:
+        for token in (
+            "2026-03-17", "2026-17-03", "03-2026-17", "03-17-2026", "17-03-2026", "17-2026-03",
+            "20260317", "20261703", "03202617", "03172026", "17032026", "17202603",
+            "2026.3 17", "17_03.2026", "17 – 3 — 2026",
+        ):
+            name = f"Съёмка 0042 — {token} кадр 008.jpg"
+            assert capture_stamp(image, name) == (march, None), name
+        for token in ("17032026142030", "17032026_142030", "17-03-2026_14-20-30"):
+            assert capture_stamp(image, token + ".jpg") == (march, time(14, 20, 30)), token
+        assert capture_stamp(image, "01_2026-03-17.jpg") == (march, None)
+        assert capture_stamp(image, "04-2026-03-17.jpg") == (march, None)
+        assert capture_stamp(image, "2026-03-04.jpg") == (date(2026, 3, 4), None)
+        assert capture_stamp(image, "03-04-2026.jpg") == (date(2026, 4, 3), None)
+        assert capture_stamp(image, "17-03-2026_991530.jpg") == (march, None)
+        assert capture_stamp(image, "17.03.2026_18.03.2026.jpg") is None
+        assert capture_stamp(image, "file_202603170012345.jpg") is None
+        assert capture_stamp(image, "17.13.2026.jpg") is None
+
+
 def test_filename_and_move() -> None:
     day = date(2026, 11, 12)
     with Image.new("RGB", (8, 8)) as image:
@@ -94,6 +116,7 @@ def test_windows_long_move() -> None:
 
 if __name__ == "__main__":
     test_capture_stamp_reads_date_time_original()
+    test_filename_date_formats()
     test_filename_and_move()
     test_windows_long_move()
     print("OK")
