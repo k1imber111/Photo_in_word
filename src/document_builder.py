@@ -131,7 +131,7 @@ class PhotoDocumentBuilder:
         """
         Добавляет страницу с фотографиями в сетке.
 
-        Ориентацию листа и сетку выбирает choose_layout — вариант с самыми крупными фото.
+        choose_layout подбирает сетку среди разрешённых ориентаций листа.
         Размеры изображений рассчитываются с сохранением пропорций (contain).
         """
         if not photos:
@@ -142,8 +142,14 @@ class PhotoDocumentBuilder:
             (title, self._title), (section_title, self._section_title)
         ) if label]
         caption_height_cm = CAPTION_RESERVE_CM if self.config.show_captions else 0
+        orientations = ("portrait", "landscape") if self.config.page_orientation == "free" else (
+            self.config.page_orientation,
+        )
         pages = []
-        for width_mm, height_mm in ((A4_WIDTH_MM, A4_HEIGHT_MM), (A4_HEIGHT_MM, A4_WIDTH_MM)):
+        for orientation in orientations:
+            width_mm, height_mm = (
+                (A4_HEIGHT_MM, A4_WIDTH_MM) if orientation == "landscape" else (A4_WIDTH_MM, A4_HEIGHT_MM)
+            )
             width_cm = (width_mm - LEFT_MARGIN_MM - RIGHT_MARGIN_MM) / 10
             height_cm = (height_mm - 2 * VERTICAL_MARGIN_MM) / 10
             # ponytail: оцениваем перенос строк с запасом на широкие символы.
@@ -172,7 +178,7 @@ class PhotoDocumentBuilder:
         else:
             section = self.document.add_section(WD_SECTION.NEW_PAGE)
             self.document.paragraphs[-1].style = self._compact
-        self._setup_section(section, is_landscape=page_index == 1)
+        self._setup_section(section, is_landscape=orientations[page_index] == "landscape")
 
         for label, style in headings:
             self.document.add_paragraph(label, style=style)

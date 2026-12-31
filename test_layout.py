@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from docx import Document
 from docx.document import Document as WordDocument
+from docx.enum.section import WD_ORIENT
 from PIL import Image
 
 from main import ReportSection, build_report, photo_folder, sections_from_folders
@@ -206,6 +207,40 @@ def test_report_save_failures() -> None:
         Document(target)
 
 
+def test_page_orientation() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        photos = []
+        for name, size in (("панорама.png", (1200, 100)), ("высокое.webp", (100, 1200))):
+            path = folder / name
+            Image.new("RGB", size).save(path)
+            photo = load_photo(path)
+            assert photo is not None
+            photos.append(photo)
+        sections = [ReportSection("Раздел", folder, photos, 0)] * 2
+        for mode, expected in (("portrait", WD_ORIENT.PORTRAIT), ("landscape", WD_ORIENT.LANDSCAPE)):
+            config = create_config(folder, 2, page_orientation=mode, show_captions=True, caption_type="name")
+            builder = build_report(config, sections, "Фотоотчёт")
+            target = folder / f"{mode}.docx"
+            builder.save(target)
+            doc = Document(target)
+            assert len(doc.sections) == len(doc.tables) == 2
+            assert all(section.orientation == expected for section in doc.sections)
+            assert all(
+                (section.page_width > section.page_height) == (expected == WD_ORIENT.LANDSCAPE)
+                for section in doc.sections
+            )
+            assert [len(table._tbl.xpath(".//w:drawing")) for table in doc.tables] == [2, 2]
+            assert [p.text for p in doc.paragraphs if p.text] == ["Фотоотчёт", "Раздел", "Раздел"]
+            for shape, photo in zip(doc.inline_shapes, photos * 2, strict=True):
+                assert abs(shape.width / shape.height - photo.width / photo.height) < 0.001
+
+        free = build_report(create_config(folder, 2), sections).document
+        assert [section.orientation for section in free.sections] == [
+            WD_ORIENT.LANDSCAPE, WD_ORIENT.PORTRAIT,
+        ] * 2
+
+
 if __name__ == "__main__":
     test_choose_layout()
     test_photo_selection()
@@ -213,4 +248,5 @@ if __name__ == "__main__":
     test_load_photo()
     test_report_sections()
     test_report_save_failures()
+    test_page_orientation()
     print("OK")

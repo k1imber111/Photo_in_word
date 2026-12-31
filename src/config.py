@@ -12,6 +12,7 @@ MARGIN_MIN_CM = 0.1
 MARGIN_MAX_CM = 5.0
 PHOTOS_PER_PAGE_MIN = 1
 PHOTOS_PER_PAGE_MAX = 12
+PAGE_ORIENTATIONS = ("portrait", "landscape", "free")
 
 _SELECTION_TOKEN_RE = re.compile(r"(\d+)(?:\s*[-–—]\s*(\d+))?")
 
@@ -46,6 +47,7 @@ class DocumentConfig:
     show_captions: bool = False
     caption_type: str = "number"
     chronological: bool = False
+    page_orientation: str = "free"
 
     @property
     def output_file_path(self) -> Path:
@@ -133,6 +135,7 @@ def create_config(
     show_captions: bool = False,
     caption_type: str = "number",
     chronological: bool = False,
+    page_orientation: str = "free",
 ) -> DocumentConfig:
     """
     Создаёт конфигурацию документа.
@@ -149,4 +152,5 @@ def create_config(
         show_captions=show_captions,
         caption_type=caption_type,
         chronological=chronological,
+        page_orientation=page_orientation,
     )

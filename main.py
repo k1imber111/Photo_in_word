@@ -12,6 +12,7 @@ from urllib.request import url2pathname
 
 from src.config import (
     DEFAULT_MARGIN_CM,
+    PAGE_ORIENTATIONS,
     PHOTOS_PER_PAGE_MAX,
     PHOTOS_PER_PAGE_MIN,
     DocumentConfig,
@@ -72,6 +73,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--captions", choices=("number", "date", "name"),
         help="Подписи над фото: номер, дата съёмки или имя файла",
+    )
+    parser.add_argument(
+        "--page-orientation", choices=PAGE_ORIENTATIONS, default="free",
+        help="Ориентация страниц (по умолчанию свободная)",
     )
     return parser.parse_args()
 
@@ -288,7 +293,7 @@ def build_report(
     for section_index, section in enumerate(sections):
         if config.group_by_orientation:
             portrait, landscape = group_images_by_orientation(section.photos)
-            groups = (landscape, portrait)
+            groups = (landscape, portrait) if config.page_orientation == "free" else (landscape + portrait,)
         elif config.chronological:
             groups = (sorted(section.photos, key=lambda photo: (
                 photo.stamp[0] if photo.stamp else date.max,
@@ -416,7 +421,9 @@ def automatic_sections(
     return sections, skipped
 
 
-def run_interactive(output: Path | None = None, root: Path | None = None) -> int:
+def run_interactive(
+    output: Path | None = None, root: Path | None = None, *, page_orientation: str = "free",
+) -> int:
     print("\n  PhotoInWord  /  Фотоотчёты и сортировка")
     print("  " + "─" * 46)
     while True:
@@ -452,8 +459,14 @@ def run_interactive(output: Path | None = None, root: Path | None = None) -> int
 
     print("\n  Настройки фотоотчёта")
     count = ask_photo_count()
+    default_orientation = str(PAGE_ORIENTATIONS.index(page_orientation) + 1)
+    orientation = ask_choice(
+        f"Ориентация страниц: 1 — книжная, 2 — альбомная, 3 — свободная [{default_orientation}]: ",
+        "123", default_orientation,
+    )
     chronological = ask_choice(
-        "Порядок фото: 1 — по времени съёмки, 2 — отдельно по ориентации [1]: ", "12", "1",
+        "Порядок фото: 1 — по времени съёмки, 2 — сначала горизонтальные, затем вертикальные [1]: ",
+        "12", "1",
     ) == "1"
     caption = ask_choice(
         "Подписать каждое фото? 0 — нет, 1 — дата, 2 — имя файла, 3 — «Фото №» [0]: ",
@@ -464,6 +477,7 @@ def run_interactive(output: Path | None = None, root: Path | None = None) -> int
         root, count, gap, output, group_by_orientation=not chronological,
         show_captions=caption != "0", caption_type={"1": "date", "2": "name"}.get(caption, "number"),
         chronological=chronological,
+        page_orientation=PAGE_ORIENTATIONS[int(orientation) - 1],
     )
     destination = ask_output(config)
     if destination is None:
@@ -550,7 +564,7 @@ def main() -> int:
         output = Path(args.output) if args.output else None
         folder = photo_folder(args.path) if args.path is not None else None
         if args.count is None:
-            return run_interactive(output, folder)
+            return run_interactive(output, folder, page_orientation=args.page_orientation)
         if folder is None:
             print("Вместе с --count укажите папку через --path.")
             return 1
@@ -562,6 +576,7 @@ def main() -> int:
             folder, count, output_path=output, group_by_orientation=args.order == "orientation",
             chronological=args.order == "time",
             show_captions=args.captions is not None, caption_type=args.captions or "number",
+            page_orientation=args.page_orientation,
         ))
     except EOFError:
         print("\nВвод завершён.")
